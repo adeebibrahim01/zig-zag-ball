@@ -1,7 +1,7 @@
 // Tiny static server for dist/ with a strict Content-Security-Policy,
 // close to what YouTube Playables applies, so violations show up locally.
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 
 const root = resolve('dist');
@@ -23,7 +23,19 @@ const csp = [
   "worker-src 'self' blob:",
 ].join('; ');
 
+const shots = process.argv.includes('--shots');
+
 createServer(async (req, res) => {
+  // Dev only (--shots): lets the test build save thumbnail images into thumbnails/.
+  const shot = shots && req.method === 'POST' && /^\/_shot\/([a-z0-9-]+)\.png$/.exec(req.url || '');
+  if (shot) {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    await mkdir('thumbnails', { recursive: true });
+    await writeFile(join('thumbnails', shot[1] + '.png'), Buffer.concat(chunks));
+    res.writeHead(200).end('ok');
+    return;
+  }
   let path = decodeURIComponent((req.url || '/').split('?')[0]);
   if (path.endsWith('/')) path += 'index.html';
   // The local SDK harness lives outside dist/ and is never shipped.
@@ -46,4 +58,4 @@ createServer(async (req, res) => {
   } catch (e) {
     res.writeHead(404).end('Not found');
   }
-}).listen(port, () => console.log('Serving dist/ at http://localhost:' + port));
+}).listen(port, '127.0.0.1', () => console.log('Serving dist/ at http://localhost:' + port));

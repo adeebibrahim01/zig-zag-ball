@@ -1196,6 +1196,37 @@ if (typeof __DEV__ !== 'undefined' && __DEV__) {
     return window.__pd.info;
   };
   window.__pd.noGapPause = false;
+  // Saves a clean image of the scene (no UI) through the local dev server.
+  const SKY = [
+    ['#ffc978', '#f08a4b', '#b8433f', '#5a1f3a'],
+    ['#c9f1ff', '#6fb7e6', '#2f6aa8', '#172f5c'],
+    ['#a56be0', '#5a35a8', '#2a1a66', '#120b33'],
+  ];
+  window.__pd.shot = (name, w, h, zoomBy) => {
+    const z = camera.zoom;
+    camera.zoom = z * (zoomBy || 1);
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    const cols = SKY[Array.from(skyLayers).findIndex((el) => el.classList.contains('on'))] || SKY[0];
+    g.fillStyle = cols[3];
+    g.fillRect(0, 0, w, h);
+    g.save();
+    g.translate(w / 2, 0);
+    g.scale(1.2 * w, 0.7 * h);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    [0, 0.32, 0.62, 1].forEach((stop, i) => gr.addColorStop(stop, cols[i]));
+    g.fillStyle = gr;
+    g.fillRect(-1, 0, 2, 2);
+    g.restore();
+    g.drawImage(canvas, 0, 0, w, h);
+    camera.zoom = z;
+    camera.updateProjectionMatrix();
+    return new Promise((res) => c.toBlob((b) => fetch('/_shot/' + name + '.png', { method: 'POST', body: b }).then((r) => res(r.status)), 'image/png'));
+  };
 }
 
 async function boot() {
