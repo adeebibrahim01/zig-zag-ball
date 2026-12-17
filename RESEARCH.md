@@ -120,4 +120,6 @@ Source: YouTube's own search suggestions (what people type into YouTube search),
 - Checked at 375x812, 812x375, 300x1000, 1280x360 and 1280x800. Resizing mid-run keeps the run going.
 - Start, pause, resume, game over, best score save, ball unlock, keyboard, mouse: working. Console: no game errors.
 - Release build: 571 KiB in total, 4 files. No test hooks in it.
-- Official Playables test suite: NOT run. The suite page could not load a localhost game in the app's built-in browser (the browser blocks it), and Chrome was not connected. Checked by hand instead: SDK is the first script on the page, `firstFrameReady` is called before `gameReady`, the game reaches its menu in under 5 seconds inside the SDK's Playables mode, save data is under 200 bytes, `sendScore` gets an integer.
+- Official Playables test suite, run against the GitHub Pages demo: MUST 6 of 6 passed (SDK loaded first, initial bundle 146 KiB, firstFrameReady before gameReady, gameReady called, save data 70 bytes, JS heap about 5 MiB). SHOULD 2 of 2 passed (gameReady in 0.5 seconds, sendScore with an integer).
+- Ads (rewarded revive, interstitial between runs) could not be tested with real ads, because that needs the game to run inside YouTube. The revive logic itself was tested 6 times in a test build.
+- Live demo: <https://adeebibrahim01.github.io/zig-zag-ball/>
