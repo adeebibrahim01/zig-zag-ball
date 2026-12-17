@@ -9,7 +9,7 @@
 <script src="https://www.youtube.com/game_api/v1"></script>
 </head>
 <body>
-<div id="sky"><canvas class="on"></canvas><canvas></canvas><canvas></canvas></div>
+<div id="sky"></div>
 <canvas id="c"></canvas>
 
 <div id="ui">
@@ -17,6 +17,7 @@
     <div id="score">0</div>
     <div id="streak"></div>
     <div id="gemhud"><span class="gem"></span><span id="gemcount">0</span></div>
+    <div id="power"></div>
     <button id="btnPause" type="button" aria-label="Pause"><i></i><i></i></button>
   </div>
 
@@ -43,6 +44,7 @@
     </div>
     <div class="bottom">
       <button id="btnPlay" type="button" class="big">Play</button>
+      <button id="btnGoals" type="button" class="mid">Daily &amp; Missions</button>
       <p class="how">Tap, click or press Space to turn.<br>Stay on the track.</p>
       <div class="toggles">
         <button type="button" class="tgl tglSfx">Sound FX: On</button>
@@ -72,11 +74,35 @@
         <span>Best <b id="overBest">0</b></span>
         <span><span class="gem"></span>+<b id="overGems">0</b></span>
       </p>
+      <div id="overNotes"></div>
       <button id="btnRevive" type="button" class="mid gold hidden">Watch ad to continue</button>
+      <button id="btnDouble" type="button" class="mid gold hidden">Watch ad: double gems</button>
       <button id="btnAgain" type="button" class="big">Play again</button>
       <button id="btnHomeO" type="button" class="mid">Home</button>
     </div>
   </section>
+
+  <section id="goals" class="screen dim hidden">
+  <div class="panel wide">
+    <h2>Daily challenge</h2>
+    <div id="dailyText" class="gtext"></div>
+    <div id="dailyStatus" class="gsub"></div>
+    <button id="btnDaily" type="button" class="mid gold">Play daily</button>
+    <h2 class="h2b">Missions</h2>
+    <div id="missionList"></div>
+    <button id="btnGoalsClose" type="button" class="mid">Back</button>
+  </div>
+</section>
+
+<section id="gift" class="screen dim hidden">
+  <div class="panel">
+    <h2>Daily reward</h2>
+    <div id="giftDay" class="gsub"></div>
+    <div id="giftAmt"></div>
+    <div class="gsub">gems</div>
+    <button id="btnClaim" type="button" class="big">Claim</button>
+  </div>
+</section>
 </div>
 
 <div id="loading"><div class="lt">ZIG ZAG BALL</div><div class="ls">Loading…</div></div>

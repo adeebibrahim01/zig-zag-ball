@@ -156,6 +156,18 @@ export const ATMOS = [
     sun: 0xaebcff, sunAmt: 2.0, sky: 0x7d70d8, ground: 0x191338, hemiAmt: 0.6, envAmt: 0.7,
     envTop: [0.06, 0.07, 0.22], envHorizon: [0.35, 0.28, 0.75], envLow: [0.04, 0.03, 0.1], envSun: [9, 10, 16],
   },
+  {
+    // Ember Forge: a dark cavern lit from below by molten rock.
+    far: [58, 30, 34], mid: [96, 32, 22], deep: [236, 96, 28], bank: [255, 170, 80], bankAmt: 0.5,
+    sun: 0xffb27a, sunAmt: 2.4, sky: 0x7a4a4a, ground: 0xff6a20, hemiAmt: 1.0, envAmt: 0.8,
+    envTop: [0.1, 0.05, 0.06], envHorizon: [0.7, 0.25, 0.12], envLow: [2.2, 0.7, 0.15], envSun: [20, 12, 6],
+  },
+  {
+    // Jade Canopy: soft green light through forest mist.
+    far: [214, 238, 190], mid: [110, 160, 112], deep: [20, 48, 40], bank: [236, 255, 214], bankAmt: 0.55,
+    sun: 0xfff3c8, sunAmt: 3.0, sky: 0xc8f0b4, ground: 0x2f5a3c, hemiAmt: 0.85, envAmt: 0.85,
+    envTop: [0.5, 0.9, 0.6], envHorizon: [1.4, 1.7, 1.1], envLow: [0.12, 0.3, 0.18], envSun: [32, 30, 22],
+  },
 ];
 
 // Paints a misty depth backdrop into a small canvas; CSS stretches it to fill
@@ -185,7 +197,7 @@ export function paintBackdrop(c, zone) {
       const i = (y * W + x) * 4;
       for (let k = 0; k < 3; k++) {
         let ch = v < 0.45 ? mix3(A.far, A.mid, t, k) : mix3(A.mid, A.deep, t, k);
-        ch += (255 - ch) * glow * (k === 2 ? 0.6 : 1) * (zone === 2 ? 0.25 : 1);
+        ch += (255 - ch) * glow * (k === 2 ? 0.6 : 1) * (zone === 2 || zone === 3 ? 0.25 : 1);
         ch += (A.bank[k] - ch) * bank;
         img.data[i + k] = Math.round(clamp01((ch * vig) / 255) * 255);
       }

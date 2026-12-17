@@ -317,6 +317,48 @@ h2 { font-size: 1.7em; font-weight: 800; letter-spacing: 0.1em; text-transform: 
 #overScore { font-size: 4.6em; font-weight: 900; line-height: 1.05; margin-top: 0.1em; font-variant-numeric: tabular-nums; }
 .panel .stats { margin-top: 0.2em; margin-bottom: 0.6em; }
 
+/* Power-ups, goals, daily reward */
+#power {
+  position: absolute;
+  top: 3.3em;
+  left: 1.3em;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffe9a8;
+}
+.panel { max-height: 100%; overflow-y: auto; touch-action: pan-y; }
+.panel.wide { width: min(100%, 24em); }
+.h2b { margin-top: 0.9em; font-size: 1.3em; }
+.gtext { margin-top: 0.5em; font-size: 1.15em; font-weight: 700; }
+.gsub { margin-top: 0.25em; font-size: 0.95em; opacity: 0.85; }
+#missionList { margin-top: 0.5em; }
+.mrow {
+  margin-top: 0.4em;
+  padding: 0.55em 0.8em;
+  border-radius: 0.8em;
+  background: rgba(255, 255, 255, 0.09);
+  text-align: left;
+}
+.mtext { font-size: 1em; font-weight: 700; }
+.mprog { margin-top: 0.15em; font-size: 0.9em; color: #ffe08a; font-variant-numeric: tabular-nums; }
+#giftAmt { margin-top: 0.1em; font-size: 4em; font-weight: 900; line-height: 1.1; color: #ffd23f; }
+#overNotes { margin-bottom: 0.3em; }
+.note { margin-top: 0.3em; font-size: 0.95em; line-height: 1.3; opacity: 0.92; }
+.note.good { color: #ffe08a; font-weight: 700; opacity: 1; }
+#btnGoals { position: relative; }
+#btnGoals.alert::after {
+  content: '';
+  position: absolute;
+  top: 0.1em;
+  right: 0.5em;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: #ff5a5f;
+  box-shadow: 0 0 0 0.14em rgba(30, 24, 56, 0.9);
+}
+
 /* Loading */
 #loading {
   position: fixed;
@@ -346,4 +388,9 @@ h2 { font-size: 1.7em; font-weight: 800; letter-spacing: 0.1em; text-transform: 
   #menu .top, #menu .bottom { align-self: center; padding: 0; }
   h1 { font-size: 2.3em; }
   #banner { top: 30%; }
+  .how { display: none; }
+  .panel { padding: 0.9em 1.2em; }
+  .panel.wide { width: min(100%, 34em); }
+  #overScore { font-size: 3em; }
+  #giftAmt { font-size: 2.6em; }
 }

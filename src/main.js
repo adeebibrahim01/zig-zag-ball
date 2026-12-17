@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sound } from './audio.js';
 import * as sdk from './sdk.js';
+import * as meta from './meta.js';
 import { ATMOS, slabTextures, rockTextures, paintBackdrop, makeEnvironment, addHeightMist, scaleBoxUVs, pillarGeometry } from './look.js';
 
 // The HTML loading screen is already on display at this point.
@@ -38,21 +39,50 @@ const ZONES = [
   { name: 'Sunrise Mesa', top: 0xc9a583, trim: 0xffd98a, spire: 0xb0704c },
   { name: 'Glacier Works', top: 0xa9bccd, trim: 0x8df4ff, spire: 0x9db6cb },
   { name: 'Night Circuit', top: 0x6d6a8c, trim: 0xff7ad9, spire: 0x57507e },
+  { name: 'Ember Forge', top: 0x6b5a56, trim: 0xff8a3c, spire: 0x54403c },
+  { name: 'Jade Canopy', top: 0x9db892, trim: 0xd2ff7a, spire: 0x6c9468 },
 ];
 const COL_PAD = 0xffd23f;
 const COL_GHOST = 0x8a5cf0;
 
 const BALLS = [
-  { name: 'Pearl', price: 0 },
-  { name: 'Ember', price: 30 },
-  { name: 'Mint', price: 80 },
-  { name: 'Cobalt', price: 160 },
-  { name: 'Aurum', price: 300 },
+  { name: 'Pearl', price: 0, trail: 0xffffff },
+  { name: 'Ember', price: 30, trail: 0xff8a3c },
+  { name: 'Mint', price: 80, trail: 0x4dffc0 },
+  { name: 'Cobalt', price: 160, trail: 0x6aa0ff },
+  { name: 'Aurum', price: 300, trail: 0xffd76a },
+  { name: 'Onyx', price: 450, trail: 0xc9c9d6 },
+  { name: 'Rose', price: 650, trail: 0xffa6b8 },
+  { name: 'Frost', price: 900, trail: 0xbff3ff },
+  { name: 'Plasma', price: 1200, trail: 0xff5cf0 },
+  { name: 'Mirror', price: 1600, trail: 0xffffff },
 ];
+
+const POWERS = {
+  shield: { name: 'Shield', colour: 0x4aa8ff },
+  double: { name: '2x Gems', colour: 0xffc83c },
+  slow: { name: 'Slow', colour: 0xb07cff },
+};
+const DOUBLE_TIME = 10;
+const SLOW_TIME = 6;
+const SLOW_FACTOR = 0.65;
 
 // ---------------------------------------------------------------- save data
 
-const data = { v: 1, best: 0, gems: 0, owned: [0], ball: 0, sfx: true, music: true };
+const data = {
+  v: 1,
+  best: 0,
+  gems: 0,
+  owned: [0],
+  ball: 0,
+  sfx: true,
+  music: true,
+  bestStep: 0,
+  login: { day: 0, streak: 0 },
+  daily: { day: 0, best: 0, done: false },
+  missions: [],
+  mLv: [],
+};
 
 function mergeSave(s) {
   if (!s) return;
@@ -67,6 +97,13 @@ function mergeSave(s) {
   if (Number.isInteger(s.ball) && data.owned.includes(s.ball)) data.ball = s.ball;
   if (typeof s.sfx === 'boolean') data.sfx = s.sfx;
   if (typeof s.music === 'boolean') data.music = s.music;
+  data.bestStep = Math.max(data.bestStep, int(s.bestStep));
+  if (s.login && int(s.login.day) >= data.login.day) data.login = { day: int(s.login.day), streak: Math.min(int(s.login.streak), 9999) };
+  if (s.daily && int(s.daily.day) >= data.daily.day) data.daily = { day: int(s.daily.day), best: int(s.daily.best), done: s.daily.done === true };
+  if (Array.isArray(s.missions) && s.missions.length) {
+    data.missions = s.missions.slice(0, meta.MISSION_SLOTS).map((m) => ({ t: m && m.t, n: int(m && m.n), p: int(m && m.p), r: Math.min(int(m && m.r), 500) }));
+  }
+  if (Array.isArray(s.mLv)) data.mLv = s.mLv.slice(0, 16).map(int);
 }
 
 function save() {
@@ -96,8 +133,13 @@ let pixelRatio = maxPixelRatio;
 const scene = new THREE.Scene();
 
 // The backdrop is a set of painted mist layers behind the transparent canvas.
-const skyLayers = document.querySelectorAll('#sky canvas');
-skyLayers.forEach((el, i) => paintBackdrop(el, i));
+const skyLayers = ATMOS.map((_, i) => {
+  const el = document.createElement('canvas');
+  paintBackdrop(el, i);
+  if (i === 0) el.className = 'on';
+  $('sky').append(el);
+  return el;
+});
 
 const CAM_OFFSET = new THREE.Vector3(-20, 24, -20);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 120);
@@ -128,11 +170,15 @@ let realShadows = true;
 
 // Reflection maps, one per zone. The first is built at once; the others are
 // built while the menu is showing.
-const envMaps = [makeEnvironment(renderer, 0, SUN_DIR), null, null];
+const envMaps = ATMOS.map((_, i) => (i === 0 ? makeEnvironment(renderer, 0, SUN_DIR) : null));
 scene.environment = envMaps[0];
 scene.environmentIntensity = ATMOS[0].envAmt;
 function buildEnvironments() {
-  for (let i = 1; i < 3; i++) if (!envMaps[i]) envMaps[i] = makeEnvironment(renderer, i, SUN_DIR);
+  // One per turn of the event loop, so the menu never stalls.
+  const i = envMaps.indexOf(null);
+  if (i < 0) return;
+  envMaps[i] = makeEnvironment(renderer, i, SUN_DIR);
+  window.setTimeout(buildEnvironments, 60);
 }
 
 let atmos = ATMOS[0];
@@ -314,6 +360,53 @@ for (let i = 0; i < MAX_GEMS; i++) {
   freeGems.push(g);
 }
 
+// Power-up pickups: one of each kind can be on the track at a time.
+const pickMeshes = {
+  shield: new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 1), null),
+  double: new THREE.Mesh(new THREE.OctahedronGeometry(0.22), null),
+  slow: new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 10, 24), null),
+};
+for (const k of Object.keys(pickMeshes)) {
+  const m = pickMeshes[k];
+  m.material = new THREE.MeshStandardMaterial({ color: POWERS[k].colour, emissive: POWERS[k].colour, emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.3 });
+  m.castShadow = true;
+  m.visible = false;
+  m.userData.free = true;
+  scene.add(m);
+}
+
+// A small flag marks how far the best run got.
+const flag = new THREE.Group();
+{
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.95, 8), new THREE.MeshStandardMaterial({ color: 0xf2f2f2, metalness: 0.8, roughness: 0.3 }));
+  pole.position.y = 0.475;
+  pole.castShadow = true;
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.02), new THREE.MeshStandardMaterial({ color: 0xffc83c, emissive: 0xb07a00, emissiveIntensity: 0.6, roughness: 0.6 }));
+  cloth.position.set(0.17, 0.83, 0);
+  cloth.castShadow = true;
+  flag.add(pole, cloth);
+  flag.rotation.y = -Math.PI / 4;
+  flag.visible = false;
+  scene.add(flag);
+}
+let flagStep = 0;
+let flagPassed = false;
+
+// Light trail behind the ball.
+const MAX_TRAIL = 18;
+const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+const trailMesh = new THREE.InstancedMesh(unitBox, trailMat, MAX_TRAIL);
+trailMesh.frustumCulled = false;
+trailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const trail = [];
+for (let i = 0; i < MAX_TRAIL; i++) {
+  trail.push({ life: 0, x: 0, y: 0, z: 0 });
+  trailMesh.setMatrixAt(i, ZERO);
+}
+scene.add(trailMesh);
+let trailNext = 0;
+let trailT = 0;
+
 const partMesh = new THREE.InstancedMesh(
   new THREE.BoxGeometry(0.09, 0.09, 0.09),
   new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
@@ -354,6 +447,13 @@ const ballGroup = new THREE.Group();
 const ballSpin = new THREE.Group();
 ballGroup.add(ballSpin);
 scene.add(ballGroup);
+
+const bubble = new THREE.Mesh(
+  new THREE.SphereGeometry(BALL_R * 1.5, 24, 16),
+  new THREE.MeshBasicMaterial({ color: 0x6ec3ff, transparent: true, opacity: 0.28, depthWrite: false, toneMapped: false }),
+);
+bubble.visible = false;
+ballGroup.add(bubble);
 
 const shadow = new THREE.Mesh(
   new THREE.CircleGeometry(BALL_R * 0.95, 20),
@@ -404,12 +504,42 @@ function buildBall(i) {
       ),
     );
     ballSpin.add(band({ color: 0x8a5a14, metalness: 1, roughness: 0.35 }, 0));
+  } else if (i === 5) {
+    // Onyx: polished black stone with a gold band.
+    ballSpin.add(sphere({ color: 0x0c0c10, metalness: 0.4, roughness: 0.06, envMapIntensity: 1.6 }));
+    ballSpin.add(band({ color: 0xffc04a, metalness: 1, roughness: 0.2 }, 0));
+  } else if (i === 6) {
+    // Rose: satin rose gold.
+    ballSpin.add(sphere({ color: 0xf2a08c, metalness: 1, roughness: 0.28 }));
+    ballSpin.add(band({ color: 0xfff1ea, metalness: 0.2, roughness: 0.2 }, Math.PI / 2));
+  } else if (i === 7) {
+    // Frost: a cut block of ice.
+    ballSpin.add(
+      new THREE.Mesh(
+        new THREE.DodecahedronGeometry(BALL_R * 1.05, 0),
+        std({ color: 0xcdf3ff, metalness: 0.05, roughness: 0.03, emissive: 0x2a6a80, emissiveIntensity: 0.5, envMapIntensity: 2.2, flatShading: true }),
+      ),
+    );
+  } else if (i === 8) {
+    // Plasma: a glowing core inside dark rings.
+    ballSpin.add(sphere({ color: 0xff3cf0, emissive: 0xff2ad8, emissiveIntensity: 1.6, roughness: 0.3, metalness: 0 }));
+    ballSpin.add(band({ color: 0x1a1024, metalness: 0.8, roughness: 0.3 }, 0));
+    ballSpin.add(band({ color: 0x1a1024, metalness: 0.8, roughness: 0.3 }, Math.PI / 2));
+  } else if (i === 9) {
+    // Mirror: faceted chrome.
+    ballSpin.add(
+      new THREE.Mesh(
+        new THREE.IcosahedronGeometry(BALL_R * 1.04, 1),
+        std({ color: 0xffffff, metalness: 1, roughness: 0.03, envMapIntensity: 1.8, flatShading: true }),
+      ),
+    );
   } else {
     // Pearl: glazed white ceramic with a red enamel band.
     ballSpin.add(sphere({ color: 0xf6f3ee, metalness: 0, roughness: 0.12, envMapIntensity: 1.2 }));
     ballSpin.add(band({ color: 0xd8262c, metalness: 0.2, roughness: 0.3 }, 0));
   }
   for (const c of ballSpin.children) c.castShadow = true;
+  trailMat.color.setHex(BALLS[i].trail);
 }
 
 const AX_X = new THREE.Vector3(1, 0, 0);
@@ -417,6 +547,7 @@ const AX_Z = new THREE.Vector3(0, 0, 1);
 
 // ---------------------------------------------------------------- game state
 
+let lastT = 0;
 let state = 'loading'; // loading | menu | ready | play | paused | falling | over
 let resumed = false; // true when "ready" follows a pause rather than a fresh run
 let hostPaused = false;
@@ -432,7 +563,15 @@ let overAt = 0;
 let menuBall = 0;
 let revived = false; // one revive per run
 let runsSinceAd = 0;
-let adToken = 0; // invalidates an ad result the player no longer waits for
+let adToken = 0;
+let doubled = false; // the double-gems ad was used this run
+let shieldOn = false;
+let doubleT = 0;
+let slowT = 0;
+let runPerfects = 0;
+let runMaxStreak = 0;
+let runPowers = 0;
+const counted = { steps: 0, powers: 0, runs: 0 }; // what missions already got from this run // invalidates an ad result the player no longer waits for
 
 const tiles = new Map(); // step -> tile
 const gen = { x: 1, z: 0, dir: 0, left: 0, step: 1, idx: 0, len: 0, kind: '', padAt: 0, ghost: 0, calm: 0, first: true, pat: 'mix', patLeft: 0, patA: 3, patB: 3, patI: 0, h: 0, hTo: 0 };
@@ -442,11 +581,17 @@ let zoom = 2.2;
 
 // Which look each stage of a run gets. Shuffled for every run, so runs start in
 // different places; the obstacles still arrive in the same teaching order.
-let themeOrder = [0, 1, 2];
+let themeOrder = ZONES.map((_, i) => i);
+
+// Random source for the track. Normally Math.random; the daily challenge swaps
+// in a seeded one so everyone gets the same track that day.
+let grand = rand;
+const grandInt = (a, b) => a + Math.floor(grand() * (b - a + 1));
+let mode = 'normal'; // normal | daily
 
 function zoneInfo(step) {
   const k = Math.floor(Math.max(0, step - START_STEP) / ZONE_LEN);
-  return { k, zone: k % 3, look: themeOrder[k % 3], lap: Math.floor(k / 3) };
+  return { k, zone: k % 3, look: themeOrder[k % themeOrder.length], lap: Math.floor(k / 3) };
 }
 
 function startRunSegment() {
@@ -461,20 +606,20 @@ function startRunSegment() {
     let len;
     let kind = '';
     if (zi.zone === 0) {
-      len = zi.lap === 0 ? randInt(3, 7) : randInt(2, 6);
-      if (zi.lap > 0 && rand() < 0.18 * boost) kind = 'narrow';
+      len = zi.lap === 0 ? grandInt(3, 7) : grandInt(2, 6);
+      if (zi.lap > 0 && grand() < 0.18 * boost) kind = 'narrow';
     } else if (zi.zone === 1) {
-      len = randInt(2, 6);
-      const r = rand();
+      len = grandInt(2, 6);
+      const r = grand();
       if (r < 0.26 * boost) kind = 'pad';
       else if (r < 0.26 * boost + 0.3 * boost) kind = 'narrow';
     } else {
-      len = randInt(2, 5);
-      const r = rand();
+      len = grandInt(2, 5);
+      const r = grand();
       if (r < 0.14 * boost) kind = 'pad';
       else if (r < 0.14 * boost + 0.16 * boost) kind = 'narrow';
-      if (gen.ghost === 0 && gen.calm <= 0 && rand() < 0.4 * boost) {
-        gen.ghost = randInt(3, 6);
+      if (gen.ghost === 0 && gen.calm <= 0 && grand() < 0.4 * boost) {
+        gen.ghost = grandInt(3, 6);
         gen.calm = 3;
       }
     }
@@ -483,8 +628,8 @@ function startRunSegment() {
     if (into < 5) kind = '';
     if (gen.ghost > 0 && kind === 'narrow') kind = '';
     if (kind === 'pad') {
-      len = randInt(6, 7);
-      gen.padAt = randInt(1, 2);
+      len = grandInt(6, 7);
+      gen.padAt = grandInt(1, 2);
       gen.ghost = 0;
     }
     if (kind === 'narrow') len = Math.max(len, 3);
@@ -493,21 +638,21 @@ function startRunSegment() {
     // runs trace the same road: quick staircases, long sweeps, steady rhythms
     // and wide gem bridges, mixed in a random order.
     if (gen.patLeft <= 0) {
-      const r = rand();
+      const r = grand();
       const prev = gen.pat;
       let pat = r < 0.34 ? 'mix' : r < 0.52 ? 'stairs' : r < 0.68 ? 'long' : r < 0.86 ? 'rhythm' : 'bonus';
       if (pat === prev) pat = 'mix';
       gen.pat = pat;
       gen.patI = 0;
       // Each new shape also climbs or descends to a new level.
-      if (into >= 5) gen.hTo = [0, 0.45, 0.9, 1.35, 1.8][randInt(0, 4)];
-      if (pat === 'mix') gen.patLeft = randInt(3, 6);
-      else if (pat === 'stairs') gen.patLeft = randInt(4, 8);
-      else if (pat === 'long') gen.patLeft = randInt(2, 3);
+      if (into >= 5) gen.hTo = [0, 0.45, 0.9, 1.35, 1.8][grandInt(0, 4)];
+      if (pat === 'mix') gen.patLeft = grandInt(3, 6);
+      else if (pat === 'stairs') gen.patLeft = grandInt(4, 8);
+      else if (pat === 'long') gen.patLeft = grandInt(2, 3);
       else if (pat === 'bonus') gen.patLeft = 1;
       else {
-        gen.patLeft = randInt(4, 6);
-        const pair = [[2, 4], [3, 3], [2, 5], [4, 4], [3, 5]][randInt(0, 4)];
+        gen.patLeft = grandInt(4, 6);
+        const pair = [[2, 4], [3, 3], [2, 5], [4, 4], [3, 5]][grandInt(0, 4)];
         gen.patA = pair[0];
         gen.patB = pair[1];
       }
@@ -518,12 +663,12 @@ function startRunSegment() {
         len = 2;
         kind = '';
       } else if (gen.pat === 'long') {
-        len = randInt(6, 9);
+        len = grandInt(6, 9);
       } else if (gen.pat === 'rhythm') {
         len = gen.patI++ % 2 ? gen.patB : gen.patA;
         kind = '';
       } else if (gen.pat === 'bonus' && gen.ghost === 0) {
-        len = randInt(5, 7);
+        len = grandInt(5, 7);
         kind = 'wide';
       }
     }
@@ -591,6 +736,8 @@ function genNext() {
     vy: 0,
     falling: false,
     gem: null,
+    pick: null,
+    flag: false,
     turned: false,
     used: false,
     open: [true, true, true, true], // -X, +X, -Z, +Z
@@ -604,13 +751,39 @@ function genNext() {
   col.setHex(type === 'pad' ? 0xffffff : Z.trim);
   for (let k = 0; k < 4; k++) trimMesh.setColorAt(t.inst * 4 + k, col);
   trimMesh.instanceColor.needsUpdate = true;
-  const gemHere = type === 'wide' ? gen.idx % 2 === 0 : type === 'n' && !ghost && gen.step > START_STEP + 4 && rand() < 0.14;
+  const gemHere = type === 'wide' ? gen.idx % 2 === 0 : type === 'n' && !ghost && gen.step > START_STEP + 4 && grand() < 0.14;
   if (gemHere && freeGems.length) {
     t.gem = freeGems.pop();
     t.gem.visible = true;
-    t.gem.rotation.y = rand() * 6;
+    t.gem.rotation.y = grand() * 6;
+  }
+  const plain = type === 'n' && !ghost;
+  // Both rolls are always drawn, so the seeded daily track never depends on
+  // what happens to be on screen.
+  const pickRoll = grand();
+  const kindRoll = grand();
+  if (plain && !t.gem && gen.step > START_STEP + 18 && pickRoll < 0.03) {
+    const kinds = Object.keys(pickMeshes).filter((k) => pickMeshes[k].userData.free);
+    if (kinds.length) {
+      const kind = kinds[Math.floor(kindRoll * kinds.length)];
+      pickMeshes[kind].userData.free = false;
+      pickMeshes[kind].visible = true;
+      t.pick = kind;
+    }
+  }
+  if (flagStep && gen.step >= flagStep && plain && !flag.visible) {
+    flagStep = gen.step;
+    flag.visible = true;
+    t.flag = true;
   }
   tiles.set(t.step, t);
+}
+
+function dropPick(t) {
+  if (!t.pick) return;
+  pickMeshes[t.pick].visible = false;
+  pickMeshes[t.pick].userData.free = true;
+  t.pick = null;
 }
 
 function removeTile(t) {
@@ -622,6 +795,8 @@ function removeTile(t) {
     freeGems.push(t.gem);
     t.gem = null;
   }
+  dropPick(t);
+  if (t.flag) flag.visible = false;
   tiles.delete(t.step);
 }
 
@@ -645,17 +820,40 @@ function resetRun() {
   resumed = false;
   revived = false;
   adToken++;
-  themeOrder = [0, 1, 2];
-  if (shuffleThemes) {
-    for (let i = 2; i > 0; i--) {
-      const j = randInt(0, i);
+  doubled = false;
+  shieldOn = false;
+  doubleT = 0;
+  slowT = 0;
+  runPerfects = 0;
+  runMaxStreak = 0;
+  runPowers = 0;
+  counted.steps = 0;
+  counted.powers = 0;
+  counted.runs = 0;
+  flagStep = mode === 'normal' && data.bestStep > 12 ? data.bestStep : 0;
+  flagPassed = false;
+  flag.visible = false;
+  for (const k of Object.keys(pickMeshes)) {
+    pickMeshes[k].visible = false;
+    pickMeshes[k].userData.free = true;
+  }
+  for (let i = 0; i < MAX_TRAIL; i++) {
+    trail[i].life = 0;
+    trailMesh.setMatrixAt(i, ZERO);
+  }
+  trailMesh.instanceMatrix.needsUpdate = true;
+  grand = mode === 'daily' ? meta.seeded(meta.today() * 977 + 13) : rand;
+  themeOrder = ZONES.map((_, i) => i);
+  if (shuffleThemes || mode === 'daily') {
+    for (let i = themeOrder.length - 1; i > 0; i--) {
+      const j = grandInt(0, i);
       [themeOrder[i], themeOrder[j]] = [themeOrder[j], themeOrder[i]];
     }
   }
   platMat.color.setHex(ZONES[themeOrder[0]].top);
   platTrimMat.color.setHex(ZONES[themeOrder[0]].trim);
   setSky(themeOrder[0], true);
-  sound.setZone(themeOrder[0]);
+  sound.setZone(themeOrder[0] % 3);
   while (gen.step < GEN_AHEAD) genNext();
   // Tiles present at the start are already in place.
   for (const t of tiles.values()) {
@@ -706,6 +904,7 @@ const ui = {
 let shownScore = -1;
 let shownGems = -1;
 let shownStreak = -1;
+let shownPower = '';
 
 function updateHud(force) {
   if (force || shownScore !== score) {
@@ -719,6 +918,14 @@ function updateHud(force) {
   if (force || shownStreak !== streak) {
     shownStreak = streak;
     ui.streak.textContent = streak >= 2 ? 'Perfect x' + streak : '';
+  }
+  let pw = '';
+  if (shieldOn) pw = 'Shield';
+  if (doubleT > 0) pw += (pw ? ' · ' : '') + '2x Gems ' + Math.ceil(doubleT) + 's';
+  if (slowT > 0) pw += (pw ? ' · ' : '') + 'Slow ' + Math.ceil(slowT) + 's';
+  if (force || pw !== shownPower) {
+    shownPower = pw;
+    $('power').textContent = pw;
   }
 }
 
@@ -740,7 +947,14 @@ function setState(s) {
   show(ui.over, s === 'over');
   show(ui.hud, s === 'ready' || s === 'play' || s === 'falling' || s === 'paused');
   show(ui.hint, s === 'ready');
-  if (s === 'ready') ui.hint.textContent = resumed ? 'Tap to continue' : 'Tap to start';
+  if (s !== 'menu') {
+    show($('goals'), false);
+    show($('gift'), false);
+  }
+  if (s === 'ready') {
+    if (resumed) ui.hint.textContent = 'Tap to continue';
+    else ui.hint.textContent = mode === 'daily' ? 'Daily: score ' + meta.dailyState(data).target + ' · Tap to start' : 'Tap to start';
+  }
 }
 
 function gemIcon() {
@@ -752,6 +966,7 @@ function gemIcon() {
 function refreshMenu() {
   $('menuBest').textContent = String(data.best);
   $('menuGems').textContent = String(data.gems);
+  $('btnGoals').classList.toggle('alert', !meta.dailyState(data).done);
   const b = BALLS[menuBall];
   const owned = data.owned.includes(menuBall);
   $('ballName').textContent = b.name;
@@ -796,12 +1011,65 @@ function pickBall(step) {
   refreshMenu();
 }
 
+function overlayOpen() {
+  return !$('goals').classList.contains('hidden') || !$('gift').classList.contains('hidden');
+}
+
+function line(parent, cls, text) {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+function openGoals() {
+  const ds = meta.dailyState(data);
+  meta.fillMissions(data);
+  $('dailyText').textContent = 'Score ' + ds.target + " on today's track";
+  $('dailyStatus').textContent = ds.done ? 'Completed today' : 'Best today: ' + ds.best + ' · Reward ' + meta.DAILY_REWARD + ' gems';
+  $('btnDaily').textContent = ds.done ? 'Play again' : 'Play daily';
+  const list = $('missionList');
+  list.textContent = '';
+  for (const m of data.missions) {
+    const row = line(list, 'mrow', '');
+    line(row, 'mtext', meta.missionText(m));
+    line(row, 'mprog', Math.min(m.p, m.n) + ' / ' + m.n + ' · +' + m.r);
+  }
+  show($('goals'), true);
+}
+
+function openGift() {
+  const ls = meta.loginState(data);
+  if (!ls.due) return;
+  $('giftDay').textContent = 'Day ' + ls.streak + (ls.streak > 1 ? ' in a row' : '');
+  $('giftAmt').textContent = '+' + ls.reward;
+  show($('gift'), true);
+}
+
+function claimGift() {
+  if (meta.claimLogin(data)) {
+    save();
+    sound.unlockJingle();
+    burst(ball.x, ball.base + 0.5, ball.z, 14, 0xffd23f);
+  }
+  show($('gift'), false);
+  refreshMenu();
+}
+
 function goMenu() {
+  mode = 'normal';
   resetRun();
   menuBall = data.ball;
   buildBall(menuBall);
   refreshMenu();
   setState('menu');
+  openGift();
+}
+
+function startDaily() {
+  mode = 'daily';
+  startRun();
 }
 
 function startRun() {
@@ -814,6 +1082,7 @@ function playPressed() {
   const b = BALLS[menuBall];
   if (data.owned.includes(menuBall)) {
     data.ball = menuBall;
+    mode = 'normal';
     startRun();
   } else if (data.gems >= b.price) {
     data.gems -= b.price;
@@ -841,34 +1110,94 @@ function resumeGame() {
 
 function gameOver() {
   const isBest = score > data.best;
+  const gap = data.best - score;
   if (isBest) data.best = score;
+  if (mode === 'normal' && ballStep > data.bestStep) data.bestStep = ballStep;
+  const steps = Math.max(0, ballStep - START_STEP);
+  // A revived run reaches this twice, so running totals only get what is new.
+  const done = meta.applyRun(data, {
+    score,
+    perfects: runPerfects,
+    gems: runGems,
+    zone: zoneK + 1,
+    streak: runMaxStreak,
+    steps: steps - counted.steps,
+    powers: runPowers - counted.powers,
+    runs: 1 - counted.runs,
+  });
+  counted.steps = steps;
+  counted.powers = runPowers;
+  counted.runs = 1;
+  const notes = $('overNotes');
+  notes.textContent = '';
+  if (mode === 'daily') {
+    const won = meta.finishDaily(data, score);
+    const ds = meta.dailyState(data);
+    if (won) line(notes, 'note good', 'Daily challenge complete! +' + won + ' gems');
+    else if (ds.done) line(notes, 'note', 'Daily challenge already complete');
+    else line(notes, 'note', ds.target - score + ' more for the daily target');
+  } else if (!isBest && gap > 0 && gap <= Math.max(10, data.best * 0.3)) {
+    line(notes, 'note', 'Only ' + gap + ' more to beat your best');
+  }
+  for (const m of done) line(notes, 'note good', 'Mission done: ' + m.text + ' +' + m.reward);
   save();
   sdk.sendScore(score);
-  $('overTitle').textContent = isBest && score > 0 ? 'New best!' : 'Run over';
+  $('overTitle').textContent = isBest && score > 0 ? 'New best!' : mode === 'daily' ? 'Daily run over' : 'Run over';
   $('overScore').textContent = String(score);
   $('overBest').textContent = String(data.best);
   $('overGems').textContent = String(runGems);
   const rv = $('btnRevive');
   rv.classList.remove('busy');
   show(rv, sdk.adsAvailable && !revived && score >= 5);
+  const db = $('btnDouble');
+  db.classList.remove('busy');
+  db.textContent = 'Watch ad: double gems (+' + runGems + ')';
+  show(db, sdk.adsAvailable && !doubled && runGems > 0);
   runsSinceAd++;
   overAt = performance.now();
   setState('over');
 }
 
+function doublePressed() {
+  const db = $('btnDouble');
+  if (db.classList.contains('busy')) return;
+  db.classList.add('busy');
+  const token = ++adToken;
+  const amount = runGems;
+  sdk.requestRewardedAd('double-gems').then((earned) => {
+    if (token !== adToken || state !== 'over') return;
+    db.classList.remove('busy');
+    show(db, false);
+    if (!earned) {
+      sound.deny();
+      return;
+    }
+    doubled = true;
+    data.gems += amount;
+    save();
+    $('overGems').textContent = String(amount * 2);
+    sound.unlockJingle();
+  });
+}
+
 // Puts the ball back on the track just ahead of where it fell.
-function revive() {
+function placeOnTrack() {
   let spot = null;
-  for (let s = ballStep + 1; s < ballStep + 12 && !spot; s++) {
-    const t = tiles.get(s);
-    const n = tiles.get(s + 1);
+  for (let st = ballStep + 1; st < ballStep + 12 && !spot; st++) {
+    const t = tiles.get(st);
+    const n = tiles.get(st + 1);
     if (t && n && t.type === 'n' && !t.falling && n.type !== 'pad') spot = { t, n };
   }
   if (!spot) return false;
-  revived = true;
   Object.assign(ball, { x: spot.t.gx, y: BALL_R, base: spot.t.h, z: spot.t.gz, vy: 0, air: false, dir: spot.n.gx > spot.t.gx ? 0 : 1 });
   ballStep = spot.t.step;
   streak = 0;
+  return true;
+}
+
+function revive() {
+  if (!placeOnTrack()) return false;
+  revived = true;
   resumed = true;
   setState('ready');
   return true;
@@ -910,6 +1239,7 @@ function betweenRuns(next) {
 function tap() {
   sound.unlock();
   if (state === 'ready') {
+    lastT = 0; // the wait on this screen is not a frame gap
     setState('play');
     return;
   }
@@ -925,6 +1255,8 @@ function tap() {
       const off = Math.abs(ball.dir === 0 ? ball.x - t.gx : ball.z - t.gz);
       if (off <= PERFECT) {
         streak++;
+        runPerfects++;
+        runMaxStreak = Math.max(runMaxStreak, streak);
         const bonus = Math.min(streak, 5);
         score += bonus;
         let text = 'Perfect +' + bonus;
@@ -978,6 +1310,10 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   if (state === 'menu') {
     sound.unlock();
+    if (overlayOpen()) {
+      if (action && !$('gift').classList.contains('hidden')) claimGift();
+      return;
+    }
     if (side) pickBall(k === 'ArrowLeft' ? -1 : 1);
     else if (action) playPressed();
   } else if (state === 'ready' || state === 'play') {
@@ -1007,6 +1343,11 @@ onClick('btnHomeP', goMenu);
 onClick('btnAgain', () => betweenRuns(startRun));
 onClick('btnHomeO', () => betweenRuns(goMenu));
 onClick('btnRevive', revivePressed);
+onClick('btnDouble', doublePressed);
+onClick('btnGoals', openGoals);
+onClick('btnGoalsClose', () => show($('goals'), false));
+onClick('btnDaily', startDaily);
+onClick('btnClaim', claimGift);
 for (const el of document.querySelectorAll('.tglSfx')) {
   el.addEventListener('click', () => {
     el.blur();
@@ -1035,7 +1376,13 @@ for (const el of document.querySelectorAll('.tglMusic')) {
 function stepBall(dt) {
   const dist = Math.max(0, ballStep - START_STEP);
   ball.speed = SPEED_MIN + (SPEED_MAX - SPEED_MIN) * (1 - Math.exp(-dist / SPEED_RAMP));
-  const d = ball.speed * dt;
+  // Timers hold while the ball is in the air, so a hop always lands where it was aimed.
+  if (!ball.air) {
+    if (slowT > 0) slowT = Math.max(0, slowT - dt);
+    if (doubleT > 0) doubleT = Math.max(0, doubleT - dt);
+  }
+  const eff = ball.speed * (slowT > 0 ? SLOW_FACTOR : 1);
+  const d = eff * dt;
   if (ball.dir === 0) {
     ball.x += d;
     ballSpin.rotateOnWorldAxis(AX_Z, -d / BALL_R);
@@ -1058,6 +1405,16 @@ function stepBall(dt) {
   }
 
   const t = tileUnder(ball.x, ball.z);
+  if (!t && shieldOn) {
+    // The shield catches one fall and sets the ball down a little further on.
+    shieldOn = false;
+    if (placeOnTrack()) {
+      replay(ui.pop, 'Shield saved you!');
+      sound.hop();
+      burst(ball.x, ball.base + 0.4, ball.z, 12, POWERS.shield.colour);
+      return;
+    }
+  }
   if (!t) {
     state = 'falling';
     setState('falling');
@@ -1077,7 +1434,7 @@ function stepBall(dt) {
       ball.air = true;
       ball.airT = 0;
       // Land on the centre of the tile after the gap.
-      ball.airDur = (2 - along) / ball.speed;
+      ball.airDur = (2 - along) / eff;
       sound.hop();
       burst(ball.x, ball.base + 0.2, ball.z, 6, COL_PAD);
     }
@@ -1087,9 +1444,25 @@ function stepBall(dt) {
     t.gem.visible = false;
     freeGems.push(t.gem);
     t.gem = null;
-    data.gems++;
-    runGems++;
+    const worth = doubleT > 0 ? 2 : 1;
+    data.gems += worth;
+    runGems += worth;
     sound.gem();
+  }
+  if (t.pick && Math.hypot(ball.x - t.gx, ball.z - t.gz) < 0.62) {
+    const kind = t.pick;
+    dropPick(t);
+    runPowers++;
+    if (kind === 'shield') shieldOn = true;
+    else if (kind === 'double') doubleT = DOUBLE_TIME;
+    else slowT = SLOW_TIME;
+    replay(ui.pop, POWERS[kind].name + '!');
+    sound.unlockJingle();
+    burst(t.gx, t.h + 0.55, t.gz, 10, POWERS[kind].colour);
+  }
+  if (flagStep && !flagPassed && ballStep > flagStep) {
+    flagPassed = true;
+    replay(ui.pop, 'New distance record!');
   }
 }
 
@@ -1106,7 +1479,7 @@ function update(dt, now) {
       zoneK = zi.k;
       setSky(zi.look);
       replay(ui.banner, 'Zone ' + (zi.k + 1) + ' · ' + ZONES[zi.look].name);
-      sound.setZone(zi.look);
+      sound.setZone(zi.look % 3);
       sound.zoneUp();
     }
     if (plat.alive && !plat.falling && ballStep > 5) plat.falling = true;
@@ -1174,6 +1547,13 @@ function update(dt, now) {
       t.gem.position.set(t.gx, top + 0.5 + Math.sin(now * 0.004 + t.step) * 0.06, t.gz);
       t.gem.rotation.y += dt * 2.4;
     }
+    if (t.pick) {
+      const pm = pickMeshes[t.pick];
+      pm.position.set(t.gx, top + 0.55 + Math.sin(now * 0.005 + t.step) * 0.07, t.gz);
+      pm.rotation.y += dt * 2;
+      pm.rotation.x += dt * 1.1;
+    }
+    if (t.flag) flag.position.set(t.gx + 0.36, top, t.gz + 0.36);
   }
   tileMesh.instanceMatrix.needsUpdate = true;
   trimMesh.instanceMatrix.needsUpdate = true;
@@ -1208,6 +1588,36 @@ function update(dt, now) {
     partMesh.setMatrixAt(i, m4);
   }
   partMesh.instanceMatrix.needsUpdate = true;
+
+  // Trail
+  if (state === 'play' && !ball.air) {
+    trailT -= dt;
+    if (trailT <= 0) {
+      trailT = 0.035;
+      const tr = trail[trailNext];
+      trailNext = (trailNext + 1) % MAX_TRAIL;
+      tr.life = 0.45;
+      tr.x = ball.x;
+      tr.y = ball.base + 0.012;
+      tr.z = ball.z;
+    }
+  }
+  for (let i = 0; i < MAX_TRAIL; i++) {
+    const tr = trail[i];
+    if (tr.life <= 0) continue;
+    tr.life -= dt;
+    if (tr.life <= 0) {
+      trailMesh.setMatrixAt(i, ZERO);
+      continue;
+    }
+    const w = 0.2 * (tr.life / 0.45);
+    v3a.set(tr.x, tr.y, tr.z);
+    v3b.set(w, 0.012, w);
+    m4.compose(v3a, qId, v3b);
+    trailMesh.setMatrixAt(i, m4);
+  }
+  trailMesh.instanceMatrix.needsUpdate = true;
+  bubble.visible = shieldOn && (state === 'play' || state === 'ready' || state === 'paused');
 
   // Ball and shadow
   const bob = state === 'menu' ? Math.sin(now * 0.003) * 0.05 + 0.05 : 0;
@@ -1245,7 +1655,6 @@ function update(dt, now) {
 // ---------------------------------------------------------------- main loop
 
 let raf = 0;
-let lastT = 0;
 let slowFrames = 0;
 let fastFrames = 0;
 
@@ -1330,6 +1739,16 @@ if (typeof __DEV__ !== 'undefined' && __DEV__) {
     data,
     refreshMenu,
     revive,
+    meta,
+    gameOver,
+    give(kind) {
+      if (kind === 'shield') shieldOn = true;
+      else if (kind === 'double') doubleT = DOUBLE_TIME;
+      else slowT = SLOW_TIME;
+    },
+    get run() {
+      return { mode, shieldOn, doubleT, slowT, runPowers, runPerfects, runMaxStreak, flagStep, flagPassed, themeOrder, picks: Array.from(tiles.values()).filter((t) => t.pick).map((t) => t.step) };
+    },
     auto: false,
     aim: 0,
   };

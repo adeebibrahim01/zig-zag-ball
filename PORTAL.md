@@ -28,7 +28,9 @@ The thumbnails are clean game scenes with no text, logo or branding, as the rule
 
     Tap once to turn. Stay on the glowing track as it zigs and zags through the sky, and see how far you can roll.
 
-    The ball speeds up the longer you last. Turn right at the corner for a perfect-turn streak, pick up gems, and unlock new balls. Three zones bring their own surprises: narrow bridges, launch pads that hop you over gaps, and phantom tiles that drop away.
+    The ball speeds up the longer you last. Turn right at the corner for a perfect-turn streak, pick up gems, and unlock ten different balls. The track never repeats: it climbs, drops and changes shape through five zones, with narrow bridges, launch pads and phantom tiles along the way.
+
+    Grab a shield, double gems or slow motion on the track. Come back for the daily challenge, missions and a daily reward.
 
     One-tap controls with touch, mouse or keyboard. Plays in portrait and landscape.
 
