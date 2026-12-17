@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sound } from './audio.js';
 import * as sdk from './sdk.js';
+import { ATMOS, slabTextures, rockTextures, paintBackdrop, makeEnvironment, addHeightMist, scaleBoxUVs, pillarGeometry } from './look.js';
 
 // The HTML loading screen is already on display at this point.
 sdk.firstFrameReady();
@@ -21,6 +22,8 @@ const BALL_R = 0.24;
 const EDGE_MARGIN = 0.07; // forgiveness past a tile edge
 const PERFECT = 0.17; // max distance from tile centre for a perfect turn
 const NARROW = 0.62;
+const WIDE = 1.6;
+const STEP_H = 0.15;
 const START_STEP = 2;
 const ZONE_LEN = 60;
 const GEN_AHEAD = 26;
@@ -32,9 +35,9 @@ const SPEED_MAX = 7.0;
 const SPEED_RAMP = 320;
 
 const ZONES = [
-  { name: 'Sunrise Mesa', top: 0x3b2c44, trim: 0xffd98a, spire: 0x8e3350 },
-  { name: 'Glacier Works', top: 0x24385c, trim: 0x8df4ff, spire: 0x2f5f95 },
-  { name: 'Night Circuit', top: 0x2a2150, trim: 0xff7ad9, spire: 0x3d2c86 },
+  { name: 'Sunrise Mesa', top: 0xc9a583, trim: 0xffd98a, spire: 0xb0704c },
+  { name: 'Glacier Works', top: 0xa9bccd, trim: 0x8df4ff, spire: 0x9db6cb },
+  { name: 'Night Circuit', top: 0x6d6a8c, trim: 0xff7ad9, spire: 0x57507e },
 ];
 const COL_PAD = 0xffd23f;
 const COL_GHOST = 0x8a5cf0;
@@ -77,6 +80,10 @@ let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 } catch (e) {
   sdk.logError();
   $('loading').querySelector('.ls').textContent = 'This device cannot show 3D graphics.';
@@ -88,11 +95,9 @@ let pixelRatio = maxPixelRatio;
 
 const scene = new THREE.Scene();
 
-// The sky is a set of CSS gradient layers behind the transparent canvas.
-const skyLayers = document.querySelectorAll('#sky i');
-function setSky(zone) {
-  skyLayers.forEach((el, i) => el.classList.toggle('on', i === zone));
-}
+// The backdrop is a set of painted mist layers behind the transparent canvas.
+const skyLayers = document.querySelectorAll('#sky canvas');
+skyLayers.forEach((el, i) => paintBackdrop(el, i));
 
 const CAM_OFFSET = new THREE.Vector3(-20, 24, -20);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 120);
@@ -102,10 +107,55 @@ let viewH = 11;
 let vw = 0;
 let vh = 0;
 
-scene.add(new THREE.AmbientLight(0xffffff, 1.3));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(-2.5, 8, -5.5);
+const hemi = new THREE.HemisphereLight(ATMOS[0].sky, ATMOS[0].ground, ATMOS[0].hemiAmt);
+scene.add(hemi);
+const SUN_DIR = new THREE.Vector3(-5.5, 8, 1.2).normalize();
+const sun = new THREE.DirectionalLight(ATMOS[0].sun, ATMOS[0].sunAmt);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -13;
+sun.shadow.camera.right = 13;
+sun.shadow.camera.top = 13;
+sun.shadow.camera.bottom = -13;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 70;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+sun.shadow.radius = 3;
 scene.add(sun);
+scene.add(sun.target);
+let realShadows = true;
+
+// Reflection maps, one per zone. The first is built at once; the others are
+// built while the menu is showing.
+const envMaps = [makeEnvironment(renderer, 0, SUN_DIR), null, null];
+scene.environment = envMaps[0];
+scene.environmentIntensity = ATMOS[0].envAmt;
+function buildEnvironments() {
+  for (let i = 1; i < 3; i++) if (!envMaps[i]) envMaps[i] = makeEnvironment(renderer, i, SUN_DIR);
+}
+
+let atmos = ATMOS[0];
+const atmosSun = new THREE.Color();
+const atmosSky = new THREE.Color();
+const atmosGround = new THREE.Color();
+function setSky(zone, instant) {
+  skyLayers.forEach((el, i) => el.classList.toggle('on', i === zone));
+  atmos = ATMOS[zone];
+  atmosSun.setHex(atmos.sun);
+  atmosSky.setHex(atmos.sky);
+  atmosGround.setHex(atmos.ground);
+  scene.environment = envMaps[zone] || envMaps[0];
+  if (instant) blendAtmos(1);
+}
+function blendAtmos(k) {
+  sun.color.lerp(atmosSun, k);
+  hemi.color.lerp(atmosSky, k);
+  hemi.groundColor.lerp(atmosGround, k);
+  sun.intensity += (atmos.sunAmt - sun.intensity) * k;
+  hemi.intensity += (atmos.hemiAmt - hemi.intensity) * k;
+  scene.environmentIntensity += (atmos.envAmt - scene.environmentIntensity) * k;
+}
 
 function resize() {
   vw = window.innerWidth || 1;
@@ -138,8 +188,21 @@ function fadeDown(geo, topY, bottomY, floor) {
 
 const tileGeo = new THREE.BoxGeometry(1, TILE_H, 1);
 tileGeo.translate(0, -TILE_H / 2, 0);
-fadeDown(tileGeo, 0, -TILE_H, 0.18);
-const tileMesh = new THREE.InstancedMesh(tileGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), MAX_TILES);
+fadeDown(tileGeo, 0, -TILE_H, 0.5);
+scaleBoxUVs(tileGeo, 1, TILE_H, 1);
+const slab = slabTextures(renderer);
+const rock = rockTextures(renderer);
+const MIST_TOP = -0.55;
+const MIST_BOTTOM = -2.3;
+const stoneMat = () =>
+  addHeightMist(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, map: slab.map, bumpMap: slab.bump, bumpScale: 2.2, roughness: 0.82, metalness: 0 }),
+    MIST_TOP,
+    MIST_BOTTOM,
+  );
+const tileMesh = new THREE.InstancedMesh(tileGeo, stoneMat(), MAX_TILES);
+tileMesh.castShadow = true;
+tileMesh.receiveShadow = true;
 tileMesh.frustumCulled = false;
 tileMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 scene.add(tileMesh);
@@ -148,6 +211,8 @@ const m4 = new THREE.Matrix4();
 const v3a = new THREE.Vector3();
 const v3b = new THREE.Vector3();
 const qId = new THREE.Quaternion();
+const qSpin = new THREE.Quaternion();
+const AX_Y = new THREE.Vector3(0, 1, 0);
 const col = new THREE.Color();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -161,7 +226,11 @@ for (let i = MAX_TILES - 1; i >= 0; i--) {
 // Glowing edge strips: four slots per tile, one per side, shown only on sides
 // with no neighbouring tile, so the track reads as one continuous road.
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
-const trimMesh = new THREE.InstancedMesh(unitBox, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_TILES * 4);
+const trimMesh = new THREE.InstancedMesh(
+  unitBox,
+  addHeightMist(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), MIST_TOP, MIST_BOTTOM),
+  MAX_TILES * 4,
+);
 trimMesh.frustumCulled = false;
 trimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 for (let i = 0; i < MAX_TILES * 4; i++) {
@@ -172,11 +241,15 @@ scene.add(trimMesh);
 
 const platGeo = new THREE.BoxGeometry(3, TILE_H, 3);
 platGeo.translate(0, -TILE_H / 2, 0);
-fadeDown(platGeo, 0, -TILE_H, 0.18);
-const platMat = new THREE.MeshLambertMaterial({ color: ZONES[0].top, vertexColors: true });
+fadeDown(platGeo, 0, -TILE_H, 0.5);
+scaleBoxUVs(platGeo, 3, TILE_H, 3);
+const platMat = stoneMat();
+platMat.color.setHex(ZONES[0].top);
 const platform = new THREE.Mesh(platGeo, platMat);
+platform.castShadow = true;
+platform.receiveShadow = true;
 scene.add(platform);
-const platTrimMat = new THREE.MeshBasicMaterial({ color: ZONES[0].trim });
+const platTrimMat = new THREE.MeshBasicMaterial({ color: ZONES[0].trim, toneMapped: false });
 function platTrim(x, z, lx, lz) {
   const m = new THREE.Mesh(unitBox, platTrimMat);
   m.position.set(x, TRIM_H / 2, z);
@@ -190,14 +263,20 @@ platTrim(0, PE, 3, TRIM_W);
 platTrim(PE, -1, TRIM_W, 1);
 platTrim(PE, 1, TRIM_W, 1);
 
-// Background crystal spires, well below the track so they never hide it.
-const spireGeo = new THREE.ConeGeometry(1, 8, 5, 1);
-fadeDown(spireGeo, 4, -4, 0.15);
+// Background rock pillars, well below the track so they never hide it. Their
+// feet dissolve into the mist.
+const spireGeo = pillarGeometry();
+fadeDown(spireGeo, 4, -4, 0.45);
 const spireMesh = new THREE.InstancedMesh(
   spireGeo,
-  new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true }),
+  addHeightMist(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, map: rock.map, bumpMap: rock.bump, bumpScale: 5, roughness: 0.95, metalness: 0 }),
+    -4.2,
+    -9.5,
+  ),
   MAX_SPIRES,
 );
+spireMesh.receiveShadow = true;
 spireMesh.frustumCulled = false;
 for (let i = 0; i < MAX_SPIRES; i++) {
   spireMesh.setMatrixAt(i, ZERO);
@@ -214,7 +293,7 @@ function addSpire(x, z, hex) {
   const topY = -1.2 - rand() * 3.5;
   v3a.set(x - lat + fwd, topY - 4 * sc, z + lat + fwd);
   v3b.set(sc * (0.7 + rand() * 0.6), sc, sc * (0.7 + rand() * 0.6));
-  m4.compose(v3a, qId, v3b);
+  m4.compose(v3a, qSpin.setFromAxisAngle(AX_Y, rand() * 6.283), v3b);
   spireMesh.setMatrixAt(spireNext, m4);
   spireMesh.setColorAt(spireNext, col.setHex(hex));
   spireNext = (spireNext + 1) % MAX_SPIRES;
@@ -224,11 +303,12 @@ function addSpire(x, z, hex) {
 const plat = { alive: true, falling: false, y: 0, vy: 0 };
 
 const gemGeo = new THREE.OctahedronGeometry(0.2);
-const gemMat = new THREE.MeshPhongMaterial({ color: 0x35e0c8, emissive: 0x0b7d70, shininess: 90, flatShading: true });
+const gemMat = new THREE.MeshStandardMaterial({ color: 0x0fc4aa, emissive: 0x00b396, emissiveIntensity: 1.5, roughness: 0.18, metalness: 0.1, envMapIntensity: 0.9, flatShading: true });
 const freeGems = [];
 for (let i = 0; i < MAX_GEMS; i++) {
   const g = new THREE.Mesh(gemGeo, gemMat);
   g.visible = false;
+  g.castShadow = true;
   g.scale.set(1, 1.35, 1);
   scene.add(g);
   freeGems.push(g);
@@ -236,7 +316,7 @@ for (let i = 0; i < MAX_GEMS; i++) {
 
 const partMesh = new THREE.InstancedMesh(
   new THREE.BoxGeometry(0.09, 0.09, 0.09),
-  new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
   MAX_PARTS,
 );
 partMesh.frustumCulled = false;
@@ -282,11 +362,8 @@ const shadow = new THREE.Mesh(
 shadow.rotation.x = -Math.PI / 2;
 scene.add(shadow);
 
-function band(hex, tilt) {
-  const t = new THREE.Mesh(
-    new THREE.TorusGeometry(BALL_R * 0.97, BALL_R * 0.15, 6, 22),
-    new THREE.MeshPhongMaterial({ color: hex, shininess: 40 }),
-  );
+function band(opts, tilt) {
+  const t = new THREE.Mesh(new THREE.TorusGeometry(BALL_R * 0.97, BALL_R * 0.13, 10, 40), new THREE.MeshStandardMaterial(opts));
   t.rotation.set(tilt, Math.PI / 4, 0);
   return t;
 }
@@ -299,33 +376,40 @@ function buildBall(i) {
     c.material.dispose();
   }
   ballSpin.quaternion.identity();
-  const sphere = (opts) => new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 22, 14), new THREE.MeshPhongMaterial(opts));
+  const std = (opts) => new THREE.MeshStandardMaterial(opts);
+  const sphere = (opts) => new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 36, 24), std(opts));
   if (i === 1) {
-    ballSpin.add(sphere({ color: 0xff7a1a, emissive: 0x8a2500, shininess: 60 }));
-    ballSpin.add(band(0x3a0d00, 0));
+    // Ember: brushed copper with a dark iron band.
+    ballSpin.add(sphere({ color: 0xff7a35, metalness: 1, roughness: 0.3, emissive: 0x5a1400, emissiveIntensity: 0.5 }));
+    ballSpin.add(band({ color: 0x2a211c, metalness: 0.9, roughness: 0.45 }, 0));
   } else if (i === 2) {
+    // Mint: a cut emerald.
     ballSpin.add(
       new THREE.Mesh(
         new THREE.IcosahedronGeometry(BALL_R * 1.06, 0),
-        new THREE.MeshPhongMaterial({ color: 0x4be3b0, emissive: 0x0a4a3a, shininess: 30, flatShading: true }),
+        std({ color: 0x25d99c, metalness: 0.1, roughness: 0.04, emissive: 0x06503a, emissiveIntensity: 0.6, envMapIntensity: 2, flatShading: true }),
       ),
     );
   } else if (i === 3) {
-    ballSpin.add(sphere({ color: 0x2456ff, emissive: 0x06124a, shininess: 120 }));
-    ballSpin.add(band(0xffffff, 0));
-    ballSpin.add(band(0xffffff, Math.PI / 2));
+    // Cobalt: lacquered blue with chrome rings.
+    ballSpin.add(sphere({ color: 0x1840d8, metalness: 0.55, roughness: 0.14 }));
+    ballSpin.add(band({ color: 0xffffff, metalness: 1, roughness: 0.08 }, 0));
+    ballSpin.add(band({ color: 0xffffff, metalness: 1, roughness: 0.08 }, Math.PI / 2));
   } else if (i === 4) {
+    // Aurum: hammered gold.
     ballSpin.add(
       new THREE.Mesh(
         new THREE.IcosahedronGeometry(BALL_R * 1.03, 1),
-        new THREE.MeshPhongMaterial({ color: 0xffc93c, emissive: 0x6b4500, shininess: 140, flatShading: true }),
+        std({ color: 0xffc04a, metalness: 1, roughness: 0.2, envMapIntensity: 1.4, flatShading: true }),
       ),
     );
-    ballSpin.add(band(0x5a3a00, 0));
+    ballSpin.add(band({ color: 0x8a5a14, metalness: 1, roughness: 0.35 }, 0));
   } else {
-    ballSpin.add(sphere({ color: 0xffffff, emissive: 0x222222, shininess: 80 }));
-    ballSpin.add(band(0xff5a5f, 0));
+    // Pearl: glazed white ceramic with a red enamel band.
+    ballSpin.add(sphere({ color: 0xf6f3ee, metalness: 0, roughness: 0.12, envMapIntensity: 1.2 }));
+    ballSpin.add(band({ color: 0xd8262c, metalness: 0.2, roughness: 0.3 }, 0));
   }
+  for (const c of ballSpin.children) c.castShadow = true;
 }
 
 const AX_X = new THREE.Vector3(1, 0, 0);
@@ -337,7 +421,7 @@ let state = 'loading'; // loading | menu | ready | play | paused | falling | ove
 let resumed = false; // true when "ready" follows a pause rather than a fresh run
 let hostPaused = false;
 
-const ball = { x: 0, y: BALL_R, z: 0, dir: 0, vy: 0, air: false, airT: 0, airDur: 0, speed: SPEED_MIN };
+const ball = { x: 0, y: BALL_R, z: 0, dir: 0, vy: 0, air: false, airT: 0, airDur: 0, speed: SPEED_MIN, base: 0 };
 let ballStep = 0;
 let score = 0;
 let streak = 0;
@@ -351,14 +435,18 @@ let runsSinceAd = 0;
 let adToken = 0; // invalidates an ad result the player no longer waits for
 
 const tiles = new Map(); // step -> tile
-const gen = { x: 1, z: 0, dir: 0, left: 0, step: 1, idx: 0, len: 0, kind: '', padAt: 0, ghost: 0, calm: 0, first: true };
+const gen = { x: 1, z: 0, dir: 0, left: 0, step: 1, idx: 0, len: 0, kind: '', padAt: 0, ghost: 0, calm: 0, first: true, pat: 'mix', patLeft: 0, patA: 3, patB: 3, patI: 0, h: 0, hTo: 0 };
 
 const focus = { f: 0, l: 0 }; // camera focus in forward / lateral coordinates
 let zoom = 2.2;
 
+// Which look each stage of a run gets. Shuffled for every run, so runs start in
+// different places; the obstacles still arrive in the same teaching order.
+let themeOrder = [0, 1, 2];
+
 function zoneInfo(step) {
   const k = Math.floor(Math.max(0, step - START_STEP) / ZONE_LEN);
-  return { k, zone: k % 3, lap: Math.floor(k / 3) };
+  return { k, zone: k % 3, look: themeOrder[k % 3], lap: Math.floor(k / 3) };
 }
 
 function startRunSegment() {
@@ -400,6 +488,45 @@ function startRunSegment() {
       gen.ghost = 0;
     }
     if (kind === 'narrow') len = Math.max(len, 3);
+
+    // Path shapes. Every few segments the track changes character, so no two
+    // runs trace the same road: quick staircases, long sweeps, steady rhythms
+    // and wide gem bridges, mixed in a random order.
+    if (gen.patLeft <= 0) {
+      const r = rand();
+      const prev = gen.pat;
+      let pat = r < 0.34 ? 'mix' : r < 0.52 ? 'stairs' : r < 0.68 ? 'long' : r < 0.86 ? 'rhythm' : 'bonus';
+      if (pat === prev) pat = 'mix';
+      gen.pat = pat;
+      gen.patI = 0;
+      // Each new shape also climbs or descends to a new level.
+      if (into >= 5) gen.hTo = [0, 0.45, 0.9, 1.35, 1.8][randInt(0, 4)];
+      if (pat === 'mix') gen.patLeft = randInt(3, 6);
+      else if (pat === 'stairs') gen.patLeft = randInt(4, 8);
+      else if (pat === 'long') gen.patLeft = randInt(2, 3);
+      else if (pat === 'bonus') gen.patLeft = 1;
+      else {
+        gen.patLeft = randInt(4, 6);
+        const pair = [[2, 4], [3, 3], [2, 5], [4, 4], [3, 5]][randInt(0, 4)];
+        gen.patA = pair[0];
+        gen.patB = pair[1];
+      }
+    }
+    gen.patLeft--;
+    if (kind !== 'pad' && into >= 5) {
+      if (gen.pat === 'stairs') {
+        len = 2;
+        kind = '';
+      } else if (gen.pat === 'long') {
+        len = randInt(6, 9);
+      } else if (gen.pat === 'rhythm') {
+        len = gen.patI++ % 2 ? gen.patB : gen.patA;
+        kind = '';
+      } else if (gen.pat === 'bonus' && gen.ghost === 0) {
+        len = randInt(5, 7);
+        kind = 'wide';
+      }
+    }
     gen.len = len;
     gen.kind = kind;
     gen.calm--;
@@ -416,6 +543,9 @@ function genNext() {
   const i = gen.idx++;
   gen.left--;
 
+  // The track climbs and descends in shallow steps. Launch pads stay level.
+  if (gen.kind !== 'pad') gen.h += clamp(gen.hTo - gen.h, -STEP_H, STEP_H);
+
   let type = 'n';
   let sx = 1;
   let sz = 1;
@@ -426,6 +556,10 @@ function genNext() {
     type = 'narrow';
     if (gen.dir === 0) sz = NARROW;
     else sx = NARROW;
+  } else if (gen.kind === 'wide' && i < gen.len - 1) {
+    type = 'wide';
+    if (gen.dir === 0) sz = WIDE;
+    else sx = WIDE;
   }
   let ghost = false;
   if (gen.ghost > 0 && type === 'n') {
@@ -435,7 +569,7 @@ function genNext() {
   if (!freeInst.length) return;
 
   const zi = zoneInfo(gen.step);
-  const Z = ZONES[zi.zone];
+  const Z = ZONES[zi.look];
   let hex = Z.top;
   if (type === 'pad') hex = COL_PAD;
   else if (ghost) hex = COL_GHOST;
@@ -452,6 +586,7 @@ function genNext() {
     gs: 1,
     inst: freeInst.pop(),
     y: -2.5,
+    h: gen.h,
     rise: 0,
     vy: 0,
     falling: false,
@@ -469,7 +604,8 @@ function genNext() {
   col.setHex(type === 'pad' ? 0xffffff : Z.trim);
   for (let k = 0; k < 4; k++) trimMesh.setColorAt(t.inst * 4 + k, col);
   trimMesh.instanceColor.needsUpdate = true;
-  if (type === 'n' && !ghost && gen.step > START_STEP + 4 && freeGems.length && rand() < 0.14) {
+  const gemHere = type === 'wide' ? gen.idx % 2 === 0 : type === 'n' && !ghost && gen.step > START_STEP + 4 && rand() < 0.14;
+  if (gemHere && freeGems.length) {
     t.gem = freeGems.pop();
     t.gem.visible = true;
     t.gem.rotation.y = rand() * 6;
@@ -489,10 +625,12 @@ function removeTile(t) {
   tiles.delete(t.step);
 }
 
+let shuffleThemes = false; // the very first scene always shows the first look
+
 function resetRun() {
   for (const t of Array.from(tiles.values())) removeTile(t);
-  Object.assign(gen, { x: 1, z: 0, dir: 0, left: 0, step: 1, idx: 0, len: 0, kind: '', padAt: 0, ghost: 0, calm: 0, first: true });
-  Object.assign(ball, { x: 0, y: BALL_R, z: 0, dir: 0, vy: 0, air: false, airT: 0, airDur: 0, speed: SPEED_MIN });
+  Object.assign(gen, { x: 1, z: 0, dir: 0, left: 0, step: 1, idx: 0, len: 0, kind: '', padAt: 0, ghost: 0, calm: 0, first: true, pat: 'mix', patLeft: randInt(2, 4), patI: 0, h: 0, hTo: 0 });
+  Object.assign(ball, { x: 0, y: BALL_R, z: 0, dir: 0, vy: 0, air: false, airT: 0, airDur: 0, speed: SPEED_MIN, base: 0 });
   Object.assign(plat, { alive: true, falling: false, y: 0, vy: 0 });
   platform.visible = true;
   for (let i = 0; i < MAX_SPIRES; i++) spireMesh.setMatrixAt(i, ZERO);
@@ -507,8 +645,17 @@ function resetRun() {
   resumed = false;
   revived = false;
   adToken++;
-  setSky(0);
-  sound.setZone(0);
+  themeOrder = [0, 1, 2];
+  if (shuffleThemes) {
+    for (let i = 2; i > 0; i--) {
+      const j = randInt(0, i);
+      [themeOrder[i], themeOrder[j]] = [themeOrder[j], themeOrder[i]];
+    }
+  }
+  platMat.color.setHex(ZONES[themeOrder[0]].top);
+  platTrimMat.color.setHex(ZONES[themeOrder[0]].trim);
+  setSky(themeOrder[0], true);
+  sound.setZone(themeOrder[0]);
   while (gen.step < GEN_AHEAD) genNext();
   // Tiles present at the start are already in place.
   for (const t of tiles.values()) {
@@ -674,7 +821,7 @@ function playPressed() {
     data.ball = menuBall;
     save();
     sound.unlockJingle();
-    burst(ball.x, 0.5, ball.z, 14, 0xffd23f);
+    burst(ball.x, ball.base + 0.5, ball.z, 14, 0xffd23f);
     refreshMenu();
   } else {
     sound.deny();
@@ -719,7 +866,7 @@ function revive() {
   }
   if (!spot) return false;
   revived = true;
-  Object.assign(ball, { x: spot.t.gx, y: BALL_R, z: spot.t.gz, vy: 0, air: false, dir: spot.n.gx > spot.t.gx ? 0 : 1 });
+  Object.assign(ball, { x: spot.t.gx, y: BALL_R, base: spot.t.h, z: spot.t.gz, vy: 0, air: false, dir: spot.n.gx > spot.t.gx ? 0 : 1 });
   ballStep = spot.t.step;
   streak = 0;
   resumed = true;
@@ -788,7 +935,7 @@ function tap() {
         }
         replay(ui.pop, text);
         sound.perfect(streak);
-        burst(ball.x, 0.3, ball.z, 5, 0xffffff);
+        burst(ball.x, ball.base + 0.3, ball.z, 5, 0xffffff);
       } else {
         streak = 0;
         sound.turn();
@@ -920,6 +1067,7 @@ function stepBall(dt) {
     sound.fall();
     return;
   }
+  ball.base += ((t === PLAT ? 0 : t.h) - ball.base) * Math.min(1, dt * 22);
   if (t === PLAT) return;
 
   if (t.type === 'pad' && !t.used) {
@@ -931,11 +1079,11 @@ function stepBall(dt) {
       // Land on the centre of the tile after the gap.
       ball.airDur = (2 - along) / ball.speed;
       sound.hop();
-      burst(ball.x, 0.2, ball.z, 6, COL_PAD);
+      burst(ball.x, ball.base + 0.2, ball.z, 6, COL_PAD);
     }
   }
   if (t.gem && Math.hypot(ball.x - t.gx, ball.z - t.gz) < 0.62) {
-    burst(t.gx, 0.5, t.gz, 7, 0x8ffff0);
+    burst(t.gx, t.h + 0.5, t.gz, 7, 0x8ffff0);
     t.gem.visible = false;
     freeGems.push(t.gem);
     t.gem = null;
@@ -956,9 +1104,9 @@ function update(dt, now) {
     const zi = zoneInfo(ballStep);
     if (zi.k !== zoneK) {
       zoneK = zi.k;
-      setSky(zi.zone);
-      replay(ui.banner, 'Zone ' + (zi.k + 1) + ' · ' + ZONES[zi.zone].name);
-      sound.setZone(zi.zone);
+      setSky(zi.look);
+      replay(ui.banner, 'Zone ' + (zi.k + 1) + ' · ' + ZONES[zi.look].name);
+      sound.setZone(zi.look);
       sound.zoneUp();
     }
     if (plat.alive && !plat.falling && ballStep > 5) plat.falling = true;
@@ -998,13 +1146,14 @@ function update(dt, now) {
       const want = lerp(0.24, 1, target);
       t.gs += (want - t.gs) * Math.min(1, dt * 10);
     }
-    v3a.set(t.gx, t.y, t.gz);
-    v3b.set(t.sx * t.gs, 1, t.sz * t.gs);
+    const top = t.y + t.h;
+    v3a.set(t.gx, top, t.gz);
+    v3b.set(t.sx * t.gs, 1 + t.h / TILE_H, t.sz * t.gs);
     m4.compose(v3a, qId, v3b);
     tileMesh.setMatrixAt(t.inst, m4);
     const hx = 0.5 * t.sx * t.gs;
     const hz = 0.5 * t.sz * t.gs;
-    const ty = t.y + TRIM_H / 2;
+    const ty = top + TRIM_H / 2;
     const bi = t.inst * 4;
     for (let k = 0; k < 4; k++) {
       if (!t.open[k]) {
@@ -1022,7 +1171,7 @@ function update(dt, now) {
       trimMesh.setMatrixAt(bi + k, m4);
     }
     if (t.gem) {
-      t.gem.position.set(t.gx, t.y + 0.5 + Math.sin(now * 0.004 + t.step) * 0.06, t.gz);
+      t.gem.position.set(t.gx, top + 0.5 + Math.sin(now * 0.004 + t.step) * 0.06, t.gz);
       t.gem.rotation.y += dt * 2.4;
     }
   }
@@ -1062,12 +1211,19 @@ function update(dt, now) {
 
   // Ball and shadow
   const bob = state === 'menu' ? Math.sin(now * 0.003) * 0.05 + 0.05 : 0;
-  ballGroup.position.set(ball.x, ball.y + bob, ball.z);
+  ballGroup.position.set(ball.x, ball.y + ball.base + bob, ball.z);
   const lift = ball.y - BALL_R;
-  shadow.visible = state !== 'falling' && state !== 'over';
-  shadow.position.set(ball.x, 0.012, ball.z);
+  shadow.visible = !realShadows && state !== 'falling' && state !== 'over';
+  shadow.position.set(ball.x, ball.base + 0.012, ball.z);
   const ss = clamp(1 - lift * 0.5, 0.35, 1);
   shadow.scale.set(ss, ss, ss);
+
+  // Light: ease towards the current zone, and keep the shadow area on the play field.
+  blendAtmos(1 - Math.exp(-dt * 1.6));
+  const sx0 = Math.round(focus.f - focus.l);
+  const sz0 = Math.round(focus.f + focus.l);
+  sun.target.position.set(sx0, 0, sz0);
+  sun.position.set(sx0 + SUN_DIR.x * 34, SUN_DIR.y * 34, sz0 + SUN_DIR.z * 34);
 
   // Camera
   const lead = (state === 'menu' ? 0 : 0.24) * viewH;
@@ -1112,6 +1268,11 @@ function frame(now) {
       pixelRatio = Math.max(1, pixelRatio - 0.5);
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(vw, vh, false);
+      slowFrames = 0;
+    } else if (slowFrames > 90 && realShadows) {
+      // Still too slow at the lowest resolution: fall back to a simple blob shadow.
+      realShadows = false;
+      sun.castShadow = false;
       slowFrames = 0;
     }
   } else if (++fastFrames > 20) {
@@ -1197,11 +1358,6 @@ if (typeof __DEV__ !== 'undefined' && __DEV__) {
   };
   window.__pd.noGapPause = false;
   // Saves a clean image of the scene (no UI) through the local dev server.
-  const SKY = [
-    ['#ffc978', '#f08a4b', '#b8433f', '#5a1f3a'],
-    ['#c9f1ff', '#6fb7e6', '#2f6aa8', '#172f5c'],
-    ['#a56be0', '#5a35a8', '#2a1a66', '#120b33'],
-  ];
   window.__pd.shot = (name, w, h, zoomBy) => {
     const z = camera.zoom;
     camera.zoom = z * (zoomBy || 1);
@@ -1211,17 +1367,7 @@ if (typeof __DEV__ !== 'undefined' && __DEV__) {
     c.width = w;
     c.height = h;
     const g = c.getContext('2d');
-    const cols = SKY[Array.from(skyLayers).findIndex((el) => el.classList.contains('on'))] || SKY[0];
-    g.fillStyle = cols[3];
-    g.fillRect(0, 0, w, h);
-    g.save();
-    g.translate(w / 2, 0);
-    g.scale(1.2 * w, 0.7 * h);
-    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    [0, 0.32, 0.62, 1].forEach((stop, i) => gr.addColorStop(stop, cols[i]));
-    g.fillStyle = gr;
-    g.fillRect(-1, 0, 2, 2);
-    g.restore();
+    g.drawImage(Array.from(skyLayers).find((el) => el.classList.contains('on')) || skyLayers[0], 0, 0, w, h);
     g.drawImage(canvas, 0, 0, w, h);
     camera.zoom = z;
     camera.updateProjectionMatrix();
@@ -1262,6 +1408,8 @@ async function boot() {
   $('loading').classList.add('hidden');
   startLoop();
   sdk.gameReady();
+  shuffleThemes = true;
+  window.setTimeout(buildEnvironments, 300);
 }
 
 boot().catch(() => {
