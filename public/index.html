@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Zig Zag Ball: Prism Drift</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="https://www.youtube.com/game_api/v1"></script>
+</head>
+<body>
+<div id="sky"><i class="z0 on"></i><i class="z1"></i><i class="z2"></i></div>
+<canvas id="c"></canvas>
+
+<div id="ui">
+  <div id="hud" class="hidden">
+    <div id="score">0</div>
+    <div id="streak"></div>
+    <div id="gemhud"><span class="gem"></span><span id="gemcount">0</span></div>
+    <button id="btnPause" type="button" aria-label="Pause"><i></i><i></i></button>
+  </div>
+
+  <div id="banner"></div>
+  <div id="pop"></div>
+  <div id="hint" class="hidden"></div>
+
+  <section id="menu" class="screen hidden">
+    <div class="top">
+      <h1>ZIG ZAG<br><span>BALL</span></h1>
+      <p class="sub">Prism Drift</p>
+      <p class="stats">
+        <span>Best <b id="menuBest">0</b></span>
+        <span><span class="gem"></span><b id="menuGems">0</b></span>
+      </p>
+    </div>
+    <div class="picker">
+      <button id="btnPrev" type="button" class="arrow" aria-label="Previous ball"><i class="l"></i></button>
+      <div class="ballinfo">
+        <div id="ballName">Pearl</div>
+        <div id="ballStatus">Selected</div>
+      </div>
+      <button id="btnNext" type="button" class="arrow" aria-label="Next ball"><i class="r"></i></button>
+    </div>
+    <div class="bottom">
+      <button id="btnPlay" type="button" class="big">Play</button>
+      <p class="how">Tap, click or press Space to turn.<br>Stay on the track.</p>
+      <div class="toggles">
+        <button type="button" class="tgl tglSfx">Sound FX: On</button>
+        <button type="button" class="tgl tglMusic">Music: On</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="pause" class="screen dim hidden">
+    <div class="panel">
+      <h2>Paused</h2>
+      <button id="btnResume" type="button" class="big">Resume</button>
+      <button id="btnRestart" type="button" class="mid">Restart</button>
+      <button id="btnHomeP" type="button" class="mid">Home</button>
+      <div class="toggles">
+        <button type="button" class="tgl tglSfx">Sound FX: On</button>
+        <button type="button" class="tgl tglMusic">Music: On</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="over" class="screen dim hidden">
+    <div class="panel">
+      <h2 id="overTitle">Run over</h2>
+      <div id="overScore">0</div>
+      <p class="stats">
+        <span>Best <b id="overBest">0</b></span>
+        <span><span class="gem"></span>+<b id="overGems">0</b></span>
+      </p>
+      <button id="btnRevive" type="button" class="mid gold hidden">Watch ad to continue</button>
+      <button id="btnAgain" type="button" class="big">Play again</button>
+      <button id="btnHomeO" type="button" class="mid">Home</button>
+    </div>
+  </section>
+</div>
+
+<div id="loading"><div class="lt">ZIG ZAG BALL</div><div class="ls">Loading…</div></div>
+
+<script src="game.js"></script>
+</body>
+</html>
